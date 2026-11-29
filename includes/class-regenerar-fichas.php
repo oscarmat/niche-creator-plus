@@ -59,7 +59,7 @@ class Niche_Creator_Plus_Regenerar_Fichas {
 			return array( 'ok' => false, 'motivo' => 'sin escrapeo o plantilla en la configuración de fichas' );
 		}
 		$tabla = $wpdb->prefix . 'niche_tabla';
-		$fila  = $wpdb->get_row( $wpdb->prepare( "SELECT id, escrapeo FROM $tabla WHERE id = %d", $id ) );
+		$fila  = $wpdb->get_row( $wpdb->prepare( "SELECT id, escrapeo, categoriapadre, SearchRequest FROM $tabla WHERE id = %d", $id ) );
 		if ( ! $fila ) {
 			return array( 'ok' => false, 'motivo' => 'no existe esa fila en niche_tabla' );
 		}
@@ -72,6 +72,17 @@ class Niche_Creator_Plus_Regenerar_Fichas {
 		$en_pos   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $tabla WHERE escrapeo = %s LIMIT 1 OFFSET %d", $escrapeo, $antes ) );
 		if ( $en_pos !== $id ) {
 			return array( 'ok' => false, 'motivo' => "la posición $inicio no corresponde a la fila (MySQL devuelve $en_pos): no se regenera" );
+		}
+		// Sin la categoría hija, `actualizar_post_existente` recibe hijaid=0 y deja la ficha sin padre.
+		if ( (string) $fila->SearchRequest !== '' ) {
+			if ( ! function_exists( 'nichecreator_cargar_cache' ) || ! function_exists( 'normalizar' ) ) {
+				return array( 'ok' => false, 'motivo' => 'Niche Creator no está activo (falta la caché de categorías)' );
+			}
+			$cats = nichecreator_cargar_cache();
+			$clave = normalizar( $fila->categoriapadre ) . '|' . normalizar( $fila->SearchRequest );
+			if ( empty( $cats[ $clave ]['hija_id'] ) ) {
+				return array( 'ok' => false, 'motivo' => "la categoría '$clave' no existe: genérala antes de regenerar la ficha" );
+			}
 		}
 		$cache   = nichecreator_cargar_cachefichas();
 		$post_id = (int) ( $cache[ $id ] ?? 0 );
