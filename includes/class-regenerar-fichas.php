@@ -6,8 +6,10 @@
  *
  * Niche Creator solo genera fichas por tramos (`crear_duplicados` con inicio/offset sobre `niche_tabla`).
  * Aquí se encola una acción propia por ficha que lanza ese mismo proceso con offset 1 sobre su fila, pero con
- * la configuración forzada a `publish` y sin programación: con la guardada (`future` + minutos entre fichas)
- * `actualizar_post_existente` reprogramaría la ficha para dentro de días. Solo regenera fichas ya publicadas.
+ * la configuración forzada a `publish` y sin programación, y un filtro que restaura el estado y la fecha que la
+ * ficha tenía: con la configuración guardada (`future` + minutos entre fichas) `actualizar_post_existente`
+ * reprogramaría la ficha para dentro de días o publicaría antes de tiempo una programada. Regenera fichas
+ * publicadas o programadas (`future`); no toca su estado ni su fecha.
  * Por defecto simula; con `aplicar` true encola.
  */
 
@@ -77,11 +79,11 @@ class Niche_Creator_Plus_Regenerar_Fichas {
 			return array( 'ok' => false, 'motivo' => 'la ficha no existe todavía (crearla es otra operación)' );
 		}
 		$estado = get_post_status( $post_id );
-		if ( $estado !== 'publish' ) {
-			return array( 'ok' => false, 'motivo' => "la ficha $post_id está en estado '$estado', solo se regeneran las publicadas" );
+		if ( ! in_array( $estado, array( 'publish', 'future' ), true ) ) {
+			return array( 'ok' => false, 'motivo' => "la ficha $post_id está en estado '$estado', solo se regeneran las publicadas o programadas" );
 		}
 		return array(
-			'ok' => true, 'post_id' => $post_id, 'slug_actual' => get_post_field( 'post_name', $post_id ),
+			'ok' => true, 'post_id' => $post_id, 'estado' => $estado, 'slug_actual' => get_post_field( 'post_name', $post_id ),
 			'plantilla' => $plantilla, 'escrapeo' => $escrapeo, 'inicio' => $inicio, 'total' => $total,
 		);
 	}
@@ -127,12 +129,23 @@ class Niche_Creator_Plus_Regenerar_Fichas {
 			}
 			return $valor;
 		};
+		$original  = get_post( $r['post_id'] );
+		$conservar = function ( $data, $postarr ) use ( $original ) {
+			if ( (int) ( $postarr['ID'] ?? 0 ) === (int) $original->ID ) {
+				$data['post_status']   = $original->post_status;
+				$data['post_date']     = $original->post_date;
+				$data['post_date_gmt'] = $original->post_date_gmt;
+			}
+			return $data;
+		};
 		add_filter( 'option_nichecreator_datosduplicados', $forzar );
+		add_filter( 'wp_insert_post_data', $conservar, 99, 2 );
 		try {
 			fun_crear_duplicados( $r['plantilla'], $r['total'], $r['inicio'], 1, $r['escrapeo'] );
 			error_log( "Niche Creator Plus: ficha $id (post {$r['post_id']}) regenerada; slug " . get_post_field( 'post_name', $r['post_id'] ) );
 		} finally {
 			remove_filter( 'option_nichecreator_datosduplicados', $forzar );
+			remove_filter( 'wp_insert_post_data', $conservar, 99 );
 		}
 	}
 }
