@@ -132,6 +132,12 @@ class Niche_Creator_Plus {
         require_once NICHE_CREATOR_PLUS_PATH . 'includes/class-reprocessor.php';
         
         /**
+         * La clase responsable de regenerar fichas sueltas (REST + acción de Action Scheduler).
+         */
+        require_once NICHE_CREATOR_PLUS_PATH . 'includes/class-regenerar-fichas.php';
+        Niche_Creator_Plus_Regenerar_Fichas::iniciar();
+
+        /**
          * La clase responsable de gestionar las actualizaciones desde GitHub.
          */
         require_once NICHE_CREATOR_PLUS_PATH . 'includes/class-niche-creator-plus-updater.php';
