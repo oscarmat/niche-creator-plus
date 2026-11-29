@@ -11,6 +11,9 @@
  * reprogramaría la ficha para dentro de días o publicaría antes de tiempo una programada. Regenera fichas
  * publicadas o programadas (`future`); no toca su estado ni su fecha.
  * Por defecto simula; con `aplicar` true encola.
+ *
+ * POST /wp-json/ncplus/v1/crear-categorias {"pares": [["Vizcaya", "Orozco"]], "aplicar": false}
+ * Crea solo categorías hija que aún no existen (no regenera las existentes), con la configuración de categorías guardada.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -18,12 +21,14 @@ defined( 'ABSPATH' ) || exit;
 class Niche_Creator_Plus_Regenerar_Fichas {
 
 	const HOOK  = 'ncplus_regenerar_ficha';
+	const HOOK_CAT = 'ncplus_crear_categoria';
 	const GRUPO = 'niche_creator_plus';
 	const MAX   = 50;
 
 	public static function iniciar() {
 		add_action( 'rest_api_init', array( __CLASS__, 'rutas' ) );
 		add_action( self::HOOK, array( __CLASS__, 'ejecutar' ), 10, 1 );
+		add_action( self::HOOK_CAT, array( __CLASS__, 'ejecutar_categoria' ), 10, 2 );
 	}
 
 	public static function rutas() {
@@ -38,6 +43,96 @@ class Niche_Creator_Plus_Regenerar_Fichas {
 				'aplicar' => array( 'type' => 'boolean', 'default' => false ),
 			),
 		) );
+		register_rest_route( 'ncplus/v1', '/crear-categorias', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'rest_categorias' ),
+			'permission_callback' => function () {
+				return current_user_can( 'manage_options' );
+			},
+			'args'                => array(
+				'pares'   => array( 'required' => true, 'type' => 'array' ),
+				'aplicar' => array( 'type' => 'boolean', 'default' => false ),
+			),
+		) );
+	}
+
+	/**
+	 * Comprueba un par categoriapadre/SearchRequest sin tocar nada: debe existir en niche_tabla (escrapeo de la
+	 * configuración de categorías) y su categoría hija NO debe existir todavía (solo se crean las que faltan).
+	 * La posición se verifica con la misma consulta DISTINCT ... LIMIT 1 OFFSET n que usa `fun_cargar_categorias`.
+	 */
+	public static function comprobar_categoria( $padre, $hija ) {
+		global $wpdb;
+		foreach ( array( 'fun_cargar_categorias', 'nichecreator_cargar_cache', 'normalizar', 'cache_key' ) as $f ) {
+			if ( ! function_exists( $f ) ) {
+				return array( 'ok' => false, 'motivo' => "Niche Creator no está activo ($f no existe)" );
+			}
+		}
+		$escrapeo = wp_unslash( (string) get_option( 'nichecreator_selectescrapeo', '' ) );
+		if ( $escrapeo === '' ) {
+			return array( 'ok' => false, 'motivo' => 'sin escrapeo seleccionado en la configuración de categorías' );
+		}
+		$tabla = $wpdb->prefix . 'niche_tabla';
+		$pares = $wpdb->get_results( $wpdb->prepare( "SELECT DISTINCT SearchRequest, categoriapadre FROM $tabla WHERE escrapeo = %s", $escrapeo ) );
+		$idx   = null;
+		foreach ( $pares as $i => $par ) {
+			if ( $par->categoriapadre === $padre && $par->SearchRequest === $hija ) {
+				$idx = $i;
+				break;
+			}
+		}
+		if ( $idx === null ) {
+			return array( 'ok' => false, 'motivo' => "el par '$padre|$hija' no está en niche_tabla (escrapeo '$escrapeo')" );
+		}
+		$en_pos = $wpdb->get_row( $wpdb->prepare( "SELECT DISTINCT SearchRequest, categoriapadre FROM $tabla WHERE escrapeo = %s LIMIT 1 OFFSET %d", $escrapeo, $idx ) );
+		if ( ! $en_pos || $en_pos->categoriapadre !== $padre || $en_pos->SearchRequest !== $hija ) {
+			return array( 'ok' => false, 'motivo' => 'la posición del par no se confirma con LIMIT/OFFSET: no se crea' );
+		}
+		$cats  = nichecreator_cargar_cache();
+		$clave = cache_key( normalizar( $padre ), normalizar( $hija ) );
+		if ( ! empty( $cats[ $clave ]['hija_id'] ) ) {
+			return array( 'ok' => false, 'motivo' => "la categoría ya existe (página {$cats[ $clave ]['hija_id']}): no se regenera" );
+		}
+		return array( 'ok' => true, 'escrapeo' => $escrapeo, 'inicio' => $idx + 1, 'total' => count( $pares ),
+			'padre_existe' => ! empty( $cats[ cache_key( normalizar( $padre ) ) ]['padre_id'] ) );
+	}
+
+	public static function rest_categorias( WP_REST_Request $req ) {
+		$pares = (array) $req->get_param( 'pares' );
+		if ( ! $pares || count( $pares ) > self::MAX ) {
+			return new WP_Error( 'ncplus_pares', 'Indica entre 1 y ' . self::MAX . ' pares [padre, hija].', array( 'status' => 400 ) );
+		}
+		if ( ! function_exists( 'as_enqueue_async_action' ) ) {
+			return new WP_Error( 'ncplus_as', 'Action Scheduler no está disponible.', array( 'status' => 500 ) );
+		}
+		$aplicar = (bool) $req->get_param( 'aplicar' );
+		$salida  = array();
+		foreach ( $pares as $par ) {
+			$padre = (string) ( $par[0] ?? '' );
+			$hija  = (string) ( $par[1] ?? '' );
+			$r     = array( 'padre' => $padre, 'hija' => $hija ) + self::comprobar_categoria( $padre, $hija );
+			if ( $r['ok'] && $aplicar ) {
+				$accion      = as_enqueue_async_action( self::HOOK_CAT, array( $padre, $hija ), self::GRUPO, true );
+				$r['accion'] = $accion ? (int) $accion : null;
+				if ( ! $accion ) {
+					$r['ok']     = false;
+					$r['motivo'] = 'no se pudo encolar (¿ya hay una pendiente para ese par?)';
+				}
+			}
+			$salida[] = $r;
+		}
+		return rest_ensure_response( array( 'modo' => $aplicar ? 'aplicar' : 'simulacion', 'categorias' => $salida ) );
+	}
+
+	/** Acción de Action Scheduler: crea una categoría hija con la configuración de categorías guardada. */
+	public static function ejecutar_categoria( $padre, $hija ) {
+		$r = self::comprobar_categoria( (string) $padre, (string) $hija );
+		if ( empty( $r['ok'] ) ) {
+			error_log( "Niche Creator Plus: crear categoría $padre|$hija cancelado: " . ( $r['motivo'] ?? '?' ) );
+			return;
+		}
+		fun_cargar_categorias( $r['total'], $r['inicio'], 1, $r['escrapeo'] );
+		error_log( "Niche Creator Plus: categoría $padre|$hija procesada (posición {$r['inicio']} de {$r['total']})" );
 	}
 
 	/**
