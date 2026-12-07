@@ -82,7 +82,7 @@ class Niche_Creator_Plus_Fecha_Datos {
 	/** Resuelve los bloques {{texto|dato|texto}}: omite el bloque entero si algún dato está vacío. */
 	public static function condicionales( $contenido ) {
 		$omitido = false;
-		$salida  = preg_replace_callback( '/\{\{(.*?)\}\}/s', function ( $m ) use ( &$omitido ) {
+		$salida  = preg_replace_callback( '/\{\{([^{}]*)\}\}/', function ( $m ) use ( &$omitido ) {
 			$texto = '';
 			foreach ( explode( '|', $m[1] ) as $i => $parte ) {
 				if ( $i % 2 === 1 && self::vacio( $parte ) ) {
