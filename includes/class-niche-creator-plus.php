@@ -138,6 +138,12 @@ class Niche_Creator_Plus {
         Niche_Creator_Plus_Regenerar_Fichas::iniciar();
 
         /**
+         * Variables de plantilla %fecha y %fecha_iso (se sustituyen al servir la página).
+         */
+        require_once NICHE_CREATOR_PLUS_PATH . 'includes/class-fecha-datos.php';
+        Niche_Creator_Plus_Fecha_Datos::iniciar();
+
+        /**
          * La clase responsable de gestionar las actualizaciones desde GitHub.
          */
         require_once NICHE_CREATOR_PLUS_PATH . 'includes/class-niche-creator-plus-updater.php';
